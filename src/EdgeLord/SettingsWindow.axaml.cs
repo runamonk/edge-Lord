@@ -10,6 +10,14 @@ public partial class SettingsWindow : Window
 
     internal SettingsWindow(Settings settings) : this()
     {
+        // Not in settings.json; the Startup shortcut is the setting, so apply it right away.
+        StartWithWindowsBox.IsChecked = StartWithWindows.IsOn;
+        StartWithWindowsBox.IsCheckedChanged += (_, _) =>
+        {
+            try { StartWithWindows.Set(StartWithWindowsBox.IsChecked == true); }
+            catch (Exception ex) { Log.Write($"Couldn't change Start with Windows: {ex.Message}"); }
+            StartWithWindowsBox.IsChecked = StartWithWindows.IsOn;
+        };
         CloseEdge.IsChecked = settings.CloseEdge;
         AskAfterCloses.Value = settings.AskAfterCloses;
         AskWithinMinutes.Value = settings.AskWithinMinutes;
