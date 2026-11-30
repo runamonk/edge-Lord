@@ -6,6 +6,8 @@
         Width="520" SizeToContent="Height" CanResize="False"
         WindowStartupLocation="CenterScreen">
     <StackPanel Margin="20" Spacing="12">
+        <CheckBox x:Name="StartWithWindowsBox" Content="Start edge Lord with Windows" />
+        <Separator Margin="0,4" />
         <CheckBox x:Name="CloseEdge" Content="Close Edge when it starts without a link" />
         <TextBlock TextWrapping="Wrap" Opacity="0.7"
                    Text="An Edge that's already running grabs links before they can be redirected, so keeping it closed is what makes redirecting reliable." />

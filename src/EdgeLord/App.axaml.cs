@@ -69,7 +69,12 @@ public partial class App : Application
             if (settingsWindow == null)
             {
                 settingsWindow = new SettingsWindow(settings);
-                settingsWindow.Closed += (_, _) => settingsWindow = null;
+                settingsWindow.Closed += (_, _) =>
+                {
+                    settingsWindow = null;
+                    // The settings window may have changed it.
+                    startupItem.IsChecked = StartWithWindows.IsOn;
+                };
                 settingsWindow.Show();
             }
             settingsWindow.Activate();
