@@ -19,10 +19,12 @@ internal sealed class Settings
     public int AskAfterCloses { get; set; } = 3;
     public int AskWithinMinutes { get; set; } = 2;
 
-    // Checks GitHub on startup, at most once every this many days (0 is every start).
-    public bool CheckForUpdates { get; set; } = true;
-    public int UpdateEveryDays { get; set; }
+    // Installs updates by itself, checking GitHub at most once every this many hours.
+    public bool AutoUpdate { get; set; } = true;
+    public int UpdateEveryHours { get; set; } = 24;
     public DateTime? LastUpdateCheckUtc { get; set; }
+    // The version that last ran, so the first start after an update can say so.
+    public string? LastVersion { get; set; }
 
     public static Settings Read()
     {

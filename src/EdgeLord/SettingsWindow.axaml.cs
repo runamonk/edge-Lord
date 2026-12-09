@@ -21,13 +21,13 @@ public partial class SettingsWindow : Window
         CloseEdge.IsChecked = settings.CloseEdge;
         AskAfterCloses.Value = settings.AskAfterCloses;
         AskWithinMinutes.Value = settings.AskWithinMinutes;
-        CheckForUpdates.IsChecked = settings.CheckForUpdates;
-        UpdateEveryDays.Value = settings.UpdateEveryDays;
-        VersionText.Text = $"You have version {App.AppVersion}. It asks before downloading anything; to check now, use the tray menu.";
+        AutoUpdate.IsChecked = settings.AutoUpdate;
+        UpdateEveryHours.Value = Math.Max(1, settings.UpdateEveryHours);
+        VersionText.Text = $"You have version {App.AppVersion}. Updates install once this window is closed and edge Lord restarts itself; to check now, use the tray menu.";
         Closed += (_, _) =>
         {
-            settings.CheckForUpdates = CheckForUpdates.IsChecked == true;
-            settings.UpdateEveryDays = (int)(UpdateEveryDays.Value ?? settings.UpdateEveryDays);
+            settings.AutoUpdate = AutoUpdate.IsChecked == true;
+            settings.UpdateEveryHours = (int)(UpdateEveryHours.Value ?? settings.UpdateEveryHours);
             settings.CloseEdge = CloseEdge.IsChecked == true;
             settings.AskAfterCloses = (int)(AskAfterCloses.Value ?? settings.AskAfterCloses);
             settings.AskWithinMinutes = (int)(AskWithinMinutes.Value ?? settings.AskWithinMinutes);
