@@ -18,6 +18,7 @@ public partial class App : Application
     private NativeMenuItem enabledItem = null!;
     private string lastRedirect = "";
     private SettingsWindow? settingsWindow;
+    private AskWindow? askWindow;
 
     public App() => watcher = new EdgeWatcher(settings);
 
@@ -112,8 +113,10 @@ public partial class App : Application
     private void AskAboutEdge()
     {
         var ask = new AskWindow(settings);
+        askWindow = ask;
         ask.Closed += (_, _) =>
         {
+            askWindow = null;
             if (ask.KeepClosing) watcher.KeepClosing();
             else watcher.LetEdgeRun();
         };

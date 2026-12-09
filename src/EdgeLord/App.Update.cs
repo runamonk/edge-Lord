@@ -2,12 +2,7 @@ using System.Diagnostics;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Avalonia;
-using Avalonia.Controls;
-using Avalonia.Input;
-using Avalonia.Interactivity;
-using Avalonia.Layout;
-using Avalonia.Media;
+using Avalonia.Threading;
 
 namespace EdgeLord;
 
@@ -20,13 +15,27 @@ public partial class App
     private static readonly string UpdateFolder = Path.Combine(Path.GetTempPath(), "EdgeLord-update");
     private string? _updateZip;
     private bool _checkingForUpdates;
+    private readonly DispatcherTimer _updateTimer = new() { Interval = TimeSpan.FromMinutes(10) };
 
     private void InitializeUpdates()
     {
         // Left over from the last update. The updater may still be exiting, so this is best effort.
         try { if (Directory.Exists(UpdateFolder)) Directory.Delete(UpdateFolder, true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        _ = CheckForUpdatesOnStartup();
+        // It lives in the tray for weeks, so it looks at the clock every 10 minutes; GitHub is only asked
+        // once UpdateEveryHours have passed since the last time.
+        _updateTimer.Tick += async (_, _) => await AutoUpdate();
+        _updateTimer.Start();
+        // Starting with Windows, the network may not be up yet.
+        DispatcherTimer.RunOnce(async () => await AutoUpdate(), TimeSpan.FromSeconds(30));
+        // The first start after an update says so.
+        if (Version.TryParse(settings.LastVersion, out var last) && Version.TryParse(AppVersion, out var now) && now > last)
+            DispatcherTimer.RunOnce(() => Tell($"Now on version {AppVersion}.", "Updated edge Lord"), TimeSpan.FromSeconds(2));
+        if (settings.LastVersion != AppVersion)
+        {
+            settings.LastVersion = AppVersion;
+            settings.Save();
+        }
     }
 
     private async void CheckForUpdates_Click()
@@ -35,20 +44,21 @@ public partial class App
         catch (Exception e) { Tell(e.Message); }
     }
 
-    // Quiet: only speaks up when there is an update. Dev builds never check.
-    private async Task CheckForUpdatesOnStartup()
+    // Quiet: nobody asked, so it only speaks up just before restarting. Dev builds never check.
+    private async Task AutoUpdate()
     {
-        if (!settings.CheckForUpdates || !Version.TryParse(AppVersion, out _)) return;
-        if (settings.LastUpdateCheckUtc is { } last && DateTime.UtcNow - last < TimeSpan.FromDays(settings.UpdateEveryDays)) return;
-        // Starting with Windows, the network may not be up yet.
-        await Task.Delay(TimeSpan.FromSeconds(15));
+        if (!settings.AutoUpdate || !Version.TryParse(AppVersion, out _)) return;
+        var every = TimeSpan.FromHours(Math.Max(1, settings.UpdateEveryHours));
+        if (settings.LastUpdateCheckUtc is { } last && DateTime.UtcNow - last < every && last <= DateTime.UtcNow) return;
         try { await CheckForUpdates(quiet: true); }
-        catch (Exception e) { Log.Write("Startup update check failed: " + e.Message); }
+        catch (Exception e) { Log.Write("Automatic update failed: " + e.Message); }
     }
+
+    // Someone's changing settings or answering whether to keep closing Edge.
+    private bool InUse => settingsWindow != null || askWindow != null;
 
     private async Task CheckForUpdates(bool quiet = false)
     {
-        if (_updateZip != null) { await RestartToUpdate(); return; }
         if (!Version.TryParse(AppVersion, out var current))
         {
             Tell($"This is a development build ({AppVersion}), so it doesn't update itself.");
@@ -72,28 +82,25 @@ public partial class App
                 if (!quiet) Tell($"You're on the latest version ({AppVersion}).");
                 return;
             }
+            var updater = Path.Combine(AppContext.BaseDirectory, UpdaterName);
+            if (!File.Exists(updater))
+                throw new IOException($"{UpdaterName} is missing, so this copy can't update itself. Download version {latest} from GitHub instead.");
+            Directory.CreateDirectory(UpdateFolder);
+            var zip = Path.Combine(UpdateFolder, $"EdgeLord-{latest}.zip");
+            await Download(http, release.Zip, zip, release.Sha256, latest, quiet);
+            // The updater runs from temp so nothing in the app folder is in use while it installs.
+            File.Copy(updater, Path.Combine(UpdateFolder, UpdaterName), true);
+            // Set now, so quitting while it waits installs it too.
+            _updateZip = zip;
             _toast?.Dismiss();
-            if (!await Confirm("Update edge Lord", $"Version {latest} is available. You have {AppVersion}.", "Download")) return;
-            // Asked for now, so problems from here on are shown even when the check itself was a quiet one.
-            try
+            // Not out from under an open window. Checked again after the toast, in case one opened meanwhile.
+            do
             {
-                var updater = Path.Combine(AppContext.BaseDirectory, UpdaterName);
-                if (!File.Exists(updater))
-                    throw new IOException($"{UpdaterName} is missing, so this copy can't update itself. Download version {latest} from GitHub instead.");
-                Directory.CreateDirectory(UpdateFolder);
-                var zip = Path.Combine(UpdateFolder, $"EdgeLord-{latest}.zip");
-                await Download(http, release.Zip, zip, release.Sha256, latest);
-                // The updater runs from temp so nothing in the app folder is in use while it installs.
-                File.Copy(updater, Path.Combine(UpdateFolder, UpdaterName), true);
-                _updateZip = zip;
-            }
-            catch (Exception e)
-            {
-                Tell(e is OperationCanceledException ? "The download took too long. Try again later." : "edge Lord couldn't be updated. " + e.Message);
-                return;
-            }
-            _toast?.Dismiss();
-            await RestartToUpdate();
+                while (InUse) await Task.Delay(TimeSpan.FromSeconds(5));
+                Toast.ShowMessage($"Installing version {latest}, back in a moment…", heading: "Updating edge Lord");
+                await Task.Delay(TimeSpan.FromSeconds(3));
+            } while (InUse);
+            Quit();
         }
         catch (OperationCanceledException) { throw new IOException("GitHub didn't answer in time. Try again later."); }
         finally { _checkingForUpdates = false; }
@@ -152,9 +159,10 @@ public partial class App
     private static IOException ApiLimited() =>
         new($"No update check this time; GitHub asked to wait until {_apiLimitedUntil.ToLocalTime():t}. Nothing's wrong.");
 
-    private async Task Download(HttpClient http, string url, string zip, string sha256, Version version)
+    // Progress shows only when someone asked for the update.
+    private async Task Download(HttpClient http, string url, string zip, string sha256, Version version, bool quiet)
     {
-        Toast.ShowMessage($"Downloading edge Lord {version}…");
+        if (!quiet) Toast.ShowMessage($"Downloading edge Lord {version}…");
         using var timeout = new CancellationTokenSource(TimeSpan.FromMinutes(10));
         try
         {
@@ -174,7 +182,7 @@ public partial class App
                     await output.WriteAsync(buffer.AsMemory(0, read), timeout.Token);
                     hash.AppendData(buffer, 0, read);
                     received += read;
-                    if (total <= 0) continue;
+                    if (quiet || total <= 0) continue;
                     var percent = (int)(received * 100 / total);
                     if (percent == shown) continue;
                     shown = percent;
@@ -189,12 +197,6 @@ public partial class App
             try { File.Delete(zip); } catch (IOException) { }
             throw;
         }
-    }
-
-    private async Task RestartToUpdate()
-    {
-        if (await Confirm("Restart edge Lord", "The update is ready. Restart edge Lord now to install it? Choose Later to install it the next time it quits.", "Restart", "Later"))
-            Quit();
     }
 
     // Called by Quit, once nothing else needs the app folder.
@@ -216,39 +218,5 @@ public partial class App
     private ToastWindow? _toast;
     private ToastWindow Toast => _toast ??= new ToastWindow();
 
-    private void Tell(string text) => Toast.ShowMessage(text, hideAfter: TimeSpan.FromSeconds(6));
-
-    // No window to own it, so it sits on top instead.
-    private async Task<bool> Confirm(string title, string description, string action, string cancelText = "Cancel")
-    {
-        var dialog = new Window
-        {
-            Title = title, Width = 450, SizeToContent = SizeToContent.Height, CanResize = false, Topmost = true,
-            WindowStartupLocation = WindowStartupLocation.CenterScreen, FontSize = 13
-        };
-        var accept = new Button { Content = action, IsDefault = true, Classes = { "accent" } };
-        var cancel = new Button { Content = cancelText, IsCancel = true };
-        var result = false;
-        accept.Click += (_, _) => { result = true; dialog.Close(); };
-        cancel.Click += (_, _) => dialog.Close();
-        dialog.AddHandler(InputElement.KeyDownEvent, (_, e) =>
-        {
-            if (e.Key != Key.Escape) return;
-            e.Handled = true;
-            dialog.Close();
-        }, RoutingStrategies.Tunnel);
-        dialog.Content = new StackPanel { Margin = new Thickness(26), Spacing = 20, Children =
-        {
-            new TextBlock { Text = title, FontSize = 20, FontWeight = FontWeight.SemiBold },
-            new TextBlock { Text = description, TextWrapping = TextWrapping.Wrap },
-            new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Spacing = 8, Children = { cancel, accept } }
-        }};
-        dialog.Opened += (_, _) => accept.Focus();
-        var closed = new TaskCompletionSource();
-        dialog.Closed += (_, _) => closed.TrySetResult();
-        dialog.Show();
-        dialog.Activate();
-        await closed.Task;
-        return result;
-    }
+    private void Tell(string text, string? heading = null) => Toast.ShowMessage(text, hideAfter: TimeSpan.FromSeconds(6), heading: heading);
 }

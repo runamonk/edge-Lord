@@ -67,9 +67,10 @@ Everything lives in `%LOCALAPPDATA%\EdgeLord`: `settings.json` and `redirects.lo
 
 ## Updates
 
-Release builds check GitHub for a newer version when edge Lord starts (Settings turns that off or spaces it out), and
-the tray menu checks now. It asks before downloading, checks the download's SHA-256, and installs it when edge Lord
-quits. The replaced files are kept in a `backup` folder next to EdgeLord.exe. Dev builds never update.
+Release builds check GitHub for a newer version once a day (Settings turns that off or changes how often), and the
+tray menu checks now. It downloads it, checks its SHA-256, waits until its windows are closed, says so in a toast and
+restarts into the new version. The replaced files are kept in a `backup` folder next to EdgeLord.exe. Dev builds never
+update.
 
 ## Build
 
